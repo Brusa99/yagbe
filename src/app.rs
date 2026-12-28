@@ -34,6 +34,7 @@ pub struct EmulatorApp {
     volume: u8,
     target_frame_time: Duration,
     frame_time_accumulator: Duration,
+    file_dialog_time: Option<Duration>,
     last_logic_time: Instant,
 }
 
@@ -139,6 +140,7 @@ impl EmulatorApp {
             volume,
             target_frame_time,
             frame_time_accumulator: Duration::ZERO,
+            file_dialog_time: None,
             last_logic_time: Instant::now(),
         }
     }
@@ -183,6 +185,7 @@ impl eframe::App for EmulatorApp {
                 &mut self.frame_time_accumulator,
                 elapsed,
                 self.target_frame_time,
+                self.file_dialog_time.take().unwrap_or(Duration::ZERO),
             );
             for _ in 0..frames_due {
                 while !emulator.has_new_frame() && !emulator.is_stopped() {
@@ -210,10 +213,13 @@ impl eframe::App for EmulatorApp {
 
             // ROM
             if ui.button("Load ROM").clicked() {
+                let file_dialog_time_start = Instant::now();
                 let selected = rfd::FileDialog::new()
                     .add_filter("GameBoy ROM (.gb)", &["gb"])
                     .add_filter("All files", &["*"])
                     .pick_file();
+                self.file_dialog_time = Some(file_dialog_time_start.elapsed());
+
                 if let Some(file) = selected {
                     match Emulator::build(&file) {
                         Ok(mut emulator) => {
@@ -331,8 +337,13 @@ impl EmulatorApp {
     }
 }
 
-fn frames_due(accumulator: &mut Duration, elapsed: Duration, frame_time: Duration) -> usize {
-    *accumulator += elapsed;
+fn frames_due(
+    accumulator: &mut Duration,
+    elapsed: Duration,
+    frame_time: Duration,
+    ignore_time: Duration,
+) -> usize {
+    *accumulator += elapsed - ignore_time;
     let mut frames = 0;
     while *accumulator >= frame_time {
         *accumulator -= frame_time;
@@ -351,7 +362,12 @@ mod tests {
         let frame_time = Duration::from_millis(2);
 
         assert_eq!(
-            frames_due(&mut accumulator, Duration::from_millis(16), frame_time),
+            frames_due(
+                &mut accumulator,
+                Duration::from_millis(16),
+                frame_time,
+                Duration::ZERO
+            ),
             8
         );
         assert_eq!(accumulator, Duration::ZERO);
@@ -363,14 +379,41 @@ mod tests {
         let frame_time = Duration::from_millis(10);
 
         assert_eq!(
-            frames_due(&mut accumulator, Duration::from_millis(15), frame_time),
+            frames_due(
+                &mut accumulator,
+                Duration::from_millis(15),
+                frame_time,
+                Duration::ZERO
+            ),
             1
         );
         assert_eq!(accumulator, Duration::from_millis(5));
         assert_eq!(
-            frames_due(&mut accumulator, Duration::from_millis(5), frame_time),
+            frames_due(
+                &mut accumulator,
+                Duration::from_millis(5),
+                frame_time,
+                Duration::ZERO
+            ),
             1
         );
         assert_eq!(accumulator, Duration::ZERO);
+    }
+
+    #[test]
+    fn frame_scheduler_doesnt_count_ignore_time() {
+        let mut accumulator = Duration::ZERO;
+        let frame_time = Duration::from_millis(10);
+
+        assert_eq!(
+            frames_due(
+                &mut accumulator,
+                Duration::from_millis(15),
+                frame_time,
+                Duration::from_millis(10)
+            ),
+            0
+        );
+        assert_eq!(accumulator, Duration::from_millis(5));
     }
 }
